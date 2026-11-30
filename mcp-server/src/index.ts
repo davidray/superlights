@@ -5,7 +5,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { listDevices, saveDevice, removeDevice } from "./devices.js";
 import { tryLoadCoordinateMap, saveCoordinateMap, type CoordinateMap } from "./coordinateMap.js";
-import { findByName, type WledSegment } from "./wledClient.js";
+import { findByName, liveStreamStatus, type WledSegment } from "./wledClient.js";
 import { parseFxData } from "./fxdata.js";
 import { scenes } from "./scenes.js";
 import * as actions from "./actions.js";
@@ -117,7 +117,7 @@ server.registerTool(
   {
     annotations: { readOnlyHint: true },
     description:
-      "Get a WLED device's current power, brightness, and per-segment state (effect/palette/colors resolved to readable names), plus basic device info (LED count, segment count, firmware version).",
+      "Get a WLED device's current power, brightness, and per-segment state (effect/palette/colors resolved to readable names), plus basic device info (LED count, segment count, firmware version). Also reports liveStream: when liveStream.active is true the LEDs are showing a realtime stream (a scheduled or play_scene_live scene), and the segment effect/colors are only what the device falls back to when that stream stops.",
     inputSchema: { device: z.string().describe("Device name, from list_devices") },
     outputSchema: {
       device: z.string(),
@@ -127,6 +127,13 @@ server.registerTool(
       power: z.union([z.boolean(), z.literal("t")]).optional(),
       brightness: z.number().optional(),
       currentPreset: z.union([z.number(), z.string()]).optional(),
+      liveStream: z
+        .object({
+          active: z.boolean(),
+          protocol: z.string().optional().describe("Realtime protocol, e.g. DDP"),
+          source: z.string().optional().describe("IP address of the sender"),
+        })
+        .describe("Whether a realtime stream is overriding the segment state below"),
       segments: z.array(deviceSegmentState),
     },
   },
@@ -159,6 +166,7 @@ server.registerTool(
       power: state.on,
       brightness: state.bri,
       currentPreset: state.ps,
+      liveStream: liveStreamStatus(info),
       segments,
     });
   })

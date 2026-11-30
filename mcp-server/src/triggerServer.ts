@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHash, timingSafeEqual } from "node:crypto";
 import * as actions from "./actions.js";
 import { playSceneLive, stopStream, isStreaming } from "./liveStreamController.js";
-import type { SceneSpec } from "./sceneSpec.js";
+import { assertThemeRef } from "./themes.js";
 import {
   loadConfig,
   upsertWindow,
@@ -107,14 +107,15 @@ async function handleTrigger(body: TriggerBody): Promise<unknown> {
       return { ok: true, appliedEffect: result.effectName };
     }
     case "scene": {
-      if (typeof body.scene !== "string" && (typeof body.scene !== "object" || body.scene === null)) {
-        throw new Error("'scene' action requires 'scene' (a scene id or an inline scene spec)");
-      }
-      const result = await playSceneLive(device, body.scene as string | SceneSpec, {
+      // `scene` is the original field name; it takes anything play_scene_live does,
+      // including a theme id or inline theme spec. `theme` is accepted as an alias.
+      const ref = body.theme ?? body.scene;
+      assertThemeRef(ref, body.theme !== undefined ? "theme" : "scene");
+      const result = await playSceneLive(device, ref, {
         durationSeconds: body.durationSeconds as number | undefined,
         fps: body.fps as number | undefined,
       });
-      return { ok: true, scene: result.scene.name, backgrounded: result.backgrounded };
+      return { ok: true, scene: result.scene.name, scenes: result.sceneNames, backgrounded: result.backgrounded };
     }
     case "stop_scene":
       return { ok: true, stopped: stopStream(device) };

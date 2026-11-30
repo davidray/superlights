@@ -2,8 +2,8 @@ import { DdpSender } from "./ddp.js";
 import { toLedColor } from "./colorCorrection.js";
 import { resolveDevice } from "./devices.js";
 import { loadCoordinateMap, allLedPositions } from "./coordinateMap.js";
-import { findScene, type Scene } from "./scenes.js";
-import { buildSceneFromSpec, type SceneSpec } from "./sceneSpec.js";
+import type { Scene } from "./scenes.js";
+import { resolveTheme, themeScene, type ThemeRef } from "./themes.js";
 
 interface LiveStream {
   /** Unique per registration, so a deferred/stale stop (keyed only by device name) can
@@ -94,26 +94,25 @@ export interface PlaySceneOptions {
 }
 
 export interface PlaySceneResult {
+  /** What is playing. For a multi-scene theme this is the composite that rotates
+   *  through its scenes, named after the theme. */
   scene: Scene;
+  /** Names of the scenes being rotated through, in order (one entry for a plain scene). */
+  sceneNames: string[];
   /** true if streaming continues after this call returns (long/open-ended run) */
   backgrounded: boolean;
 }
 
 /**
- * Stream a custom scene to a WLED device over DDP, bypassing its effect engine.
+ * Stream a theme (or a single scene, which is a theme of one) to a WLED device over
+ * DDP, bypassing its effect engine. A multi-scene theme rotates on the wall clock.
  * Runs of 20s or less resolve only once playback finishes; longer or open-ended
  * runs start immediately and keep streaming in the background — call stopStream
  * to cancel those.
  */
-export async function playSceneLive(device: string, sceneOrSpec: string | SceneSpec, opts: PlaySceneOptions = {}): Promise<PlaySceneResult> {
-  let scene: Scene;
-  if (typeof sceneOrSpec === "string") {
-    const found = findScene(sceneOrSpec);
-    if (!found) throw new Error(`Unknown scene "${sceneOrSpec}".`);
-    scene = found;
-  } else {
-    scene = buildSceneFromSpec(sceneOrSpec);
-  }
+export async function playSceneLive(device: string, themeRef: ThemeRef, opts: PlaySceneOptions = {}): Promise<PlaySceneResult> {
+  const theme = resolveTheme(themeRef);
+  const sceneNames = theme.scenes.map((s) => s.name);
 
   const host = resolveDevice(device);
   const map = loadCoordinateMap(device);
@@ -123,6 +122,7 @@ export async function playSceneLive(device: string, sceneOrSpec: string | SceneS
   stopStream(device);
   const sender = new DdpSender(host);
   const start = Date.now();
+  const scene = themeScene(theme, start / 1000);
 
   const tick = async () => {
     const t = (Date.now() - start) / 1000;
@@ -145,12 +145,12 @@ export async function playSceneLive(device: string, sceneOrSpec: string | SceneS
     // Only stop the stream we started -- a newer playSceneLive call (or an explicit
     // stop_live) may have already replaced it on this device while we were asleep.
     stopStreamIfCurrent(device, id);
-    return { scene, backgrounded: false };
+    return { scene, sceneNames, backgrounded: false };
   }
 
   if (durationSeconds !== undefined) {
     stream.stopTimeout = setTimeout(() => stopStreamIfCurrent(device, id), durationSeconds * 1000);
     stream.expectedStopAt = Date.now() + durationSeconds * 1000;
   }
-  return { scene, backgrounded: true };
+  return { scene, sceneNames, backgrounded: true };
 }

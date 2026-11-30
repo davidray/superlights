@@ -1,17 +1,19 @@
 import { evaluateSchedule, timeInRange, loadConfig, type ActiveRule } from "./holidaySchedule.js";
 import { playSceneLive, stopStream, isStreaming } from "./liveStreamController.js";
 import * as actions from "./actions.js";
-import { sceneLabel, type SceneRef } from "./sceneSpec.js";
+import { themeLabel, type ThemeRef } from "./themes.js";
 
 // Runs inside the always-on trigger server. Every tick: figure out which rule (if
 // any) applies today for each device -- overrides beat holiday windows beat the
 // device's default schedule, evaluated per device so devices schedule independently
 // (the house and a lamp can both be on at once) -- and whether each should currently
 // be on or off per its onTime/offTime, then fire a transition where that differs
-// from what we last applied. Scenes always refer to custom scenes (scenes.ts),
-// streamed live via DDP, not WLED presets/effects -- this scheduler is scoped to
-// that one job. A rule's scene is either a registered scene id or an inline scene
-// spec (palette + pattern), so a one-off look never needs a scenes.ts entry.
+// from what we last applied. A rule plays a theme (themes.ts): one or more custom
+// scenes (scenes.ts) streamed live via DDP, not WLED presets/effects -- this scheduler
+// is scoped to that one job. Rotating between a theme's scenes is the stream's job
+// (see themeScene), so the scheduler only starts and stops it. A rule's theme may be
+// a theme id, a scene id, or an inline spec, so a one-off look never needs a
+// scenes.ts or themes.ts entry.
 //
 // Between transitions the scheduler also re-asserts the state it last applied: a
 // device that rebooted (and came up lit by WLED's own power-on default), was switched
@@ -24,13 +26,16 @@ const TICK_MS = 30_000;
 interface AppliedState {
   ruleId: string;
   on: boolean;
+  /** The theme that was started, serialized, so an edit to the rule's theme while it
+   *  is playing is noticed and applied. Unset for the off state. */
+  theme?: string;
 }
 
 /** The side effects a tick needs, injectable so the reconcile logic is unit-testable
  *  without a schedule file, a device, or a DDP socket. */
 export interface SchedulerIo {
   rulesFor(now: Date): ActiveRule[];
-  applyOn(device: string, scene: SceneRef): Promise<void>;
+  applyOn(device: string, theme: ThemeRef): Promise<void>;
   applyOff(device: string): Promise<void>;
   /** Actual power state of the device right now. Rejects if the device is unreachable. */
   isPoweredOn(device: string): Promise<boolean>;
@@ -41,12 +46,12 @@ export interface SchedulerIo {
 
 const realIo: SchedulerIo = {
   rulesFor: (now) => evaluateSchedule(now, loadConfig()),
-  applyOn: async (device, scene) => {
+  applyOn: async (device, theme) => {
     // WLED scales realtime (DDP) data by its own brightness, so a device that is
     // powered off shows nothing even while a stream is running. Make sure it is on
     // first -- this is also what lets the drift check treat "powered off" as drift.
     await actions.setPower(device, true);
-    await playSceneLive(device, scene, {});
+    await playSceneLive(device, theme, {});
   },
   applyOff: async (device) => {
     stopStream(device);
@@ -86,8 +91,11 @@ export async function reconcile(now: Date, io: SchedulerIo, lastApplied: Map<str
   for (const [device, rule] of ruleByDevice) {
     const shouldBeOn = timeInRange(now, rule.onTime, rule.offTime);
     const prev = lastApplied.get(device);
+    const themeKey = shouldBeOn ? JSON.stringify(rule.theme) : undefined;
 
-    if (prev?.ruleId === rule.id && prev.on === shouldBeOn) {
+    if (prev?.ruleId === rule.id && prev.on === shouldBeOn && prev.theme !== themeKey) {
+      io.log(`"${rule.name}" on ${device} now plays "${themeLabel(rule.theme)}" -> re-applying`);
+    } else if (prev?.ruleId === rule.id && prev.on === shouldBeOn) {
       // Already applied: verify the device still agrees. An unreachable device is
       // left alone -- it will be checked again next tick.
       let poweredOn: boolean;
@@ -103,13 +111,13 @@ export async function reconcile(now: Date, io: SchedulerIo, lastApplied: Map<str
 
     try {
       if (shouldBeOn) {
-        io.log(`applying "${rule.name}" (${rule.source}) -> scene "${sceneLabel(rule.scene)}" on ${device}`);
-        await io.applyOn(device, rule.scene);
+        io.log(`applying "${rule.name}" (${rule.source}) -> theme "${themeLabel(rule.theme)}" on ${device}`);
+        await io.applyOn(device, rule.theme);
       } else {
         io.log(`"${rule.name}" (${rule.source}) off period -> powering off ${device}`);
         await io.applyOff(device);
       }
-      lastApplied.set(device, { ruleId: rule.id, on: shouldBeOn });
+      lastApplied.set(device, { ruleId: rule.id, on: shouldBeOn, ...(themeKey !== undefined ? { theme: themeKey } : {}) });
     } catch (err) {
       io.log(`transition failed for ${device}: ${(err as Error).message}`);
     }

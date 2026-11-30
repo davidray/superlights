@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { resolveTimeValue } from "./sunTimes.js";
 import { resolveDateRule, monthDayFromDate, type DateRule } from "./dateRules.js";
 import { readJsonFile, writeJsonFile } from "./jsonStore.js";
-import { assertSceneRef, type SceneRef } from "./sceneSpec.js";
+import { assertThemeRef, type ThemeRef } from "./themes.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = process.env.WLED_HOLIDAY_SCHEDULE_CONFIG ?? join(__dirname, "..", "holidaySchedule.json");
@@ -15,8 +15,8 @@ export interface DefaultSchedule {
   onTime: TimeValue;
   offTime: TimeValue;
   device: string;
-  /** A registered scene id, or an inline scene spec (palette + pattern). */
-  scene: SceneRef;
+  /** What to play: a theme id, a scene id, or an inline scene/theme spec (see themes.ts). */
+  theme: ThemeRef;
   enabled: boolean;
 }
 
@@ -29,8 +29,8 @@ export interface HolidayWindow {
   onTime: TimeValue;
   offTime: TimeValue;
   device: string;
-  /** A registered scene id, or an inline scene spec (palette + pattern). */
-  scene: SceneRef;
+  /** What to play: a theme id, a scene id, or an inline scene/theme spec (see themes.ts). */
+  theme: ThemeRef;
   enabled: boolean;
 }
 
@@ -48,8 +48,8 @@ export interface Override {
   onTime: TimeValue;
   offTime: TimeValue;
   device: string;
-  /** A registered scene id, or an inline scene spec (palette + pattern). */
-  scene: SceneRef;
+  /** What to play: a theme id, a scene id, or an inline scene/theme spec (see themes.ts). */
+  theme: ThemeRef;
   enabled: boolean;
 }
 
@@ -104,6 +104,29 @@ function assertDateRule(rule: DateRule): void {
   }
 }
 
+/**
+ * Before themes, a rule named what to play in a `scene` field. Every scene reference is
+ * also a valid theme reference, so the value carries over unchanged under the new name.
+ */
+function migrateRule<T extends { theme: ThemeRef }>(rule: T): T {
+  const { scene, ...rest } = rule as T & { scene?: ThemeRef };
+  if (scene === undefined) return rule;
+  return { ...rest, theme: rest.theme ?? scene } as unknown as T;
+}
+
+/**
+ * Brings a schedule config of any earlier shape up to the current one. Applied to what
+ * is read from disk, and by the MCP server to what an older trigger add-on returns.
+ */
+export function migrateConfig(config: HolidayScheduleConfig): HolidayScheduleConfig {
+  return {
+    ...config,
+    defaultSchedules: (config.defaultSchedules ?? []).map(migrateRule),
+    windows: (config.windows ?? []).map(migrateRule),
+    overrides: (config.overrides ?? []).map(migrateRule),
+  };
+}
+
 export function loadConfig(): HolidayScheduleConfig {
   // `defaultSchedule` (singular, one object) is the pre-multi-device shape. A running
   // add-on's persistent storage can still hold it, so migrate on read; the next
@@ -112,7 +135,7 @@ export function loadConfig(): HolidayScheduleConfig {
   const { defaultSchedule: legacy, ...rest } = raw;
   const config = { ...EMPTY_CONFIG, ...rest };
   if (legacy && !raw.defaultSchedules?.length) config.defaultSchedules = [legacy];
-  return config;
+  return migrateConfig(config);
 }
 
 export function saveConfig(config: HolidayScheduleConfig): void {
@@ -133,11 +156,12 @@ export function setLocation(location: Location): HolidayScheduleConfig {
 }
 
 /** Upserts by device — each device gets at most one default schedule. */
-export function setDefaultSchedule(schedule: DefaultSchedule): HolidayScheduleConfig {
+export function setDefaultSchedule(input: DefaultSchedule): HolidayScheduleConfig {
+  const schedule = migrateRule(input);
   assertTimeValue(schedule.onTime, "onTime");
   assertTimeValue(schedule.offTime, "offTime");
   assertNonEmptyString(schedule.device, "device");
-  assertSceneRef(schedule.scene);
+  assertThemeRef(schedule.theme);
   const config = loadConfig();
   const i = config.defaultSchedules.findIndex((d) => d.device === schedule.device);
   if (i >= 0) config.defaultSchedules[i] = schedule;
@@ -153,7 +177,8 @@ export function removeDefaultSchedule(device: string): HolidayScheduleConfig {
   return config;
 }
 
-export function upsertWindow(window: HolidayWindow): HolidayScheduleConfig {
+export function upsertWindow(input: HolidayWindow): HolidayScheduleConfig {
+  const window = migrateRule(input);
   assertNonEmptyString(window.id, "id");
   assertNonEmptyString(window.name, "name");
   if (typeof window.seasonStart !== "string" || !MONTH_DAY_PATTERN.test(window.seasonStart)) {
@@ -165,7 +190,7 @@ export function upsertWindow(window: HolidayWindow): HolidayScheduleConfig {
   assertTimeValue(window.onTime, "onTime");
   assertTimeValue(window.offTime, "offTime");
   assertNonEmptyString(window.device, "device");
-  assertSceneRef(window.scene);
+  assertThemeRef(window.theme);
   const config = loadConfig();
   const i = config.windows.findIndex((w) => w.id === window.id);
   if (i >= 0) config.windows[i] = window;
@@ -181,7 +206,8 @@ export function removeWindow(id: string): HolidayScheduleConfig {
   return config;
 }
 
-export function upsertOverride(override: Override): HolidayScheduleConfig {
+export function upsertOverride(input: Override): HolidayScheduleConfig {
+  const override = migrateRule(input);
   assertNonEmptyString(override.id, "id");
   assertNonEmptyString(override.name, "name");
   if (override.rule) {
@@ -198,7 +224,7 @@ export function upsertOverride(override: Override): HolidayScheduleConfig {
   assertTimeValue(override.onTime, "onTime");
   assertTimeValue(override.offTime, "offTime");
   assertNonEmptyString(override.device, "device");
-  assertSceneRef(override.scene);
+  assertThemeRef(override.theme);
   const config = loadConfig();
   const i = config.overrides.findIndex((o) => o.id === override.id);
   if (i >= 0) config.overrides[i] = override;
@@ -232,8 +258,8 @@ export interface ActiveRule {
   onTime: string;
   offTime: string;
   device: string;
-  /** A registered scene id, or an inline scene spec (palette + pattern). */
-  scene: SceneRef;
+  /** What to play: a theme id, a scene id, or an inline scene/theme spec (see themes.ts). */
+  theme: ThemeRef;
 }
 
 function resolve(rule: { onTime: TimeValue; offTime: TimeValue }, now: Date, location: Location | null) {
@@ -259,17 +285,17 @@ export function evaluateScheduleForDevice(device: string, now: Date, config: Hol
     return o.recurring ? o.date === today : o.date === todayIso;
   });
   if (activeOverride) {
-    return { source: "override", id: activeOverride.id, name: activeOverride.name, device: activeOverride.device, scene: activeOverride.scene, ...resolve(activeOverride, now, location) };
+    return { source: "override", id: activeOverride.id, name: activeOverride.name, device: activeOverride.device, theme: activeOverride.theme, ...resolve(activeOverride, now, location) };
   }
 
   const activeWindow = config.windows.find((w) => w.enabled && w.device === device && monthDayInRange(today, w.seasonStart, w.seasonEnd));
   if (activeWindow) {
-    return { source: "window", id: activeWindow.id, name: activeWindow.name, device: activeWindow.device, scene: activeWindow.scene, ...resolve(activeWindow, now, location) };
+    return { source: "window", id: activeWindow.id, name: activeWindow.name, device: activeWindow.device, theme: activeWindow.theme, ...resolve(activeWindow, now, location) };
   }
 
   const d = config.defaultSchedules.find((s) => s.enabled && s.device === device);
   if (d) {
-    return { source: "default", id: "default", name: "Default", device: d.device, scene: d.scene, ...resolve(d, now, location) };
+    return { source: "default", id: "default", name: "Default", device: d.device, theme: d.theme, ...resolve(d, now, location) };
   }
 
   return null;

@@ -8,7 +8,7 @@ import type { ActiveRule } from "./holidaySchedule.js";
 // that rebooted and came up lit (WLED's power-on default) stayed on all night. It
 // now re-asserts the applied state whenever the device disagrees.
 
-const rule: ActiveRule = { source: "default", id: "default:eaves", name: "Default", onTime: "18:00", offTime: "22:15", device: "eaves", scene: "roofline-sparkle" };
+const rule: ActiveRule = { source: "default", id: "default:eaves", name: "Default", onTime: "18:00", offTime: "22:15", device: "eaves", theme: "roofline-sparkle" };
 
 function fakeIo(opts: { rules?: ActiveRule[]; poweredOn?: boolean | Error; streaming?: boolean } = {}) {
   const calls: string[] = [];
@@ -90,4 +90,24 @@ test("a device whose rule disappeared is powered off once and forgotten", async 
   await reconcile(evening, io, applied);
   assert.deepEqual(calls, ["off:eaves"]);
   assert.equal(applied.has("eaves"), false);
+});
+
+// Before themes, editing what a rule plays while it was already playing went unnoticed
+// until the next on/off transition. Pointing the Christmas window at a theme mid-evening
+// has to take effect on the next tick.
+
+test("changing a rule's theme while it is playing restarts the stream with the new theme", async () => {
+  const started: unknown[] = [];
+  const { io } = fakeIo({ poweredOn: true, streaming: true });
+  io.applyOn = async (_device, theme) => { started.push(theme); };
+  const applied = new Map();
+
+  await reconcile(evening, io, applied);
+  await reconcile(evening, io, applied);
+  assert.deepEqual(started, ["roofline-sparkle"]);
+
+  io.rulesFor = () => [{ ...rule, theme: "christmas" }];
+  await reconcile(evening, io, applied);
+  await reconcile(evening, io, applied);
+  assert.deepEqual(started, ["roofline-sparkle", "christmas"]);
 });

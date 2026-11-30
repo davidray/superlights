@@ -60,7 +60,33 @@ export interface WledInfo {
   fxcount: number;
   palcount: number;
   leds: { count: number; maxseg: number; maxpwr: number; pwr: number };
+  /** True while WLED is displaying realtime data (DDP, E1.31, ...) instead of its own state. */
+  live?: boolean;
+  /** Realtime protocol in use, e.g. "DDP". Empty when not live. */
+  lm?: string;
+  /** IP of the realtime sender. Empty when not live. */
+  lip?: string;
   [key: string]: unknown;
+}
+
+export interface LiveStreamStatus {
+  active: boolean;
+  protocol?: string;
+  source?: string;
+}
+
+/**
+ * Whether the device is showing a realtime stream rather than its own state. While
+ * one is active, /json/state still reports the effect and colors WLED would fall
+ * back to, not what the LEDs are showing.
+ */
+export function liveStreamStatus(info: Pick<WledInfo, "live" | "lm" | "lip">): LiveStreamStatus {
+  if (!info.live) return { active: false };
+  return {
+    active: true,
+    ...(info.lm ? { protocol: info.lm } : {}),
+    ...(info.lip ? { source: info.lip } : {}),
+  };
 }
 
 async function req(baseUrl: string, path: string, init?: RequestInit): Promise<unknown> {

@@ -149,6 +149,45 @@ export const scenes: Scene[] = [
     description: "Soft clouds of pastel pink, lavender, and mint drifting and morphing across the house (after WLED 16's Color Clouds) — for Easter.",
     render: fromSpec({ palette: [[255, 150, 190], [190, 150, 255], [140, 240, 190], [255, 220, 150]], pattern: "clouds", speed: 0.6, bandWidth: 0.25, brightnessMin: 0.45 }),
   },
+  {
+    id: "christmas-twinkle",
+    name: "Christmas Twinkle",
+    description: "Red, green, gold, and white lights twinkling at random over a dim red glow, like a string of classic multicolor bulbs.",
+    render: fromSpec({ palette: [[200, 20, 20], [20, 170, 40], [255, 190, 60], [240, 240, 230]], pattern: "twinkle", speed: 0.3, sparkleDensity: 0.3, brightnessMin: 0.08 }),
+  },
+  {
+    id: "holly-bands",
+    name: "Holly Bands",
+    description: "Wide bands of red, green, and white drifting slowly along the house.",
+    render: fromSpec({ palette: [[200, 20, 20], [20, 150, 40], [235, 235, 235]], pattern: "chase", bandWidth: 0.125, speed: 0.12 }),
+  },
+  {
+    id: "winter-snowfall",
+    name: "Winter Snowfall",
+    description: "Soft white and ice-blue flakes fading in and out at random over a deep-blue night glow.",
+    render: (ctx, t) => {
+      // Same per-LED sparkle clock as roofline-sparkle, but slower and with a soft
+      // rise and fall, so flakes drift in and melt away instead of flashing.
+      const night: RGB = [4, 10, 36];
+      const cycle = 3;
+      const local = t / cycle + hash(ctx.deviceIndex, 555);
+      const slot = Math.floor(local);
+      if (hash(ctx.deviceIndex, slot) > 0.22) return night;
+      const envelope = Math.sin((local - slot) * Math.PI) ** 2;
+      const flake: RGB = hash(ctx.deviceIndex, slot + 99) < 0.6 ? [235, 240, 255] : [150, 190, 255];
+      return [
+        Math.round(night[0] + (flake[0] - night[0]) * envelope),
+        Math.round(night[1] + (flake[1] - night[1]) * envelope),
+        Math.round(night[2] + (flake[2] - night[2]) * envelope),
+      ];
+    },
+  },
+  {
+    id: "warm-white-shimmer",
+    name: "Warm White Shimmer",
+    description: "Classic warm-white lights with soft highlights gliding across them.",
+    render: fromSpec({ palette: [[255, 170, 80], [255, 200, 120]], pattern: "shimmer", speed: 0.8, brightnessMin: 0.45 }),
+  },
   // A one-off team/personal-color variant (e.g. a "game day" chase in one
   // household's team colors) belongs here as a local sceneSpec, not as a
   // permanent built-in shipped to every installer of this package -- see

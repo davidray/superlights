@@ -5,6 +5,32 @@ Versions here match `config.yaml`'s `version` — every bump is server-side code
 add-on rebuilds. Local-only changes (`index.ts`, `triggerServerClient.ts`)
 don't need a bump and aren't listed here.
 
+## 0.15.0
+
+- Themes. A schedule rule now plays a **theme**: an ordered set of scenes
+  that the live stream rotates through every few minutes, crossfading from
+  one to the next. A single scene is a theme of one, so every existing scene
+  id and inline scene spec is still valid and plays as before.
+- New built-in `christmas` theme, rotating every 5 minutes through
+  `candy-cane-chase` and four new scenes: `christmas-twinkle`, `holly-bands`,
+  `winter-snowfall` and `warm-white-shimmer`. An existing Christmas window
+  keeps playing `candy-cane-chase` on its own until it is pointed at the
+  theme (`add_holiday_window` with `theme: "christmas"`).
+- Inline theme specs (`{ scenes, rotateMinutes?, crossfadeSeconds? }`) work
+  anywhere a theme is expected, for a custom rotation with no release.
+- The scene a theme shows is derived from the clock rather than from when the
+  stream started, so a stream that restarts mid-evening resumes on the scene
+  it would have been showing.
+- Schedule rules name what they play in a `theme` field, replacing `scene`.
+  A stored schedule is migrated when it is read, and a rule sent with the old
+  `scene` field is still accepted, so nothing needs re-entering.
+- Changing what a rule plays while it is already playing now takes effect on
+  the scheduler's next tick. Previously the change waited for the rule's next
+  on/off transition.
+- `POST /trigger` with `action: "scene"` accepts a theme id or theme spec in
+  `scene` (or `theme`), and its response lists the scenes being rotated
+  through as `scenes`.
+
 ## 0.14.0
 
 - Scene colors are now gamma-corrected before they're streamed to the LEDs.

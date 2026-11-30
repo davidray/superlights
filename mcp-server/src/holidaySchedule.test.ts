@@ -14,7 +14,7 @@ import {
 function config(partial: Partial<HolidayScheduleConfig> = {}): HolidayScheduleConfig {
   return {
     location: null,
-    defaultSchedules: [{ onTime: "08:00", offTime: "22:00", device: "eaves", scene: "default-scene", enabled: true }],
+    defaultSchedules: [{ onTime: "08:00", offTime: "22:00", device: "eaves", theme: "default-scene", enabled: true }],
     windows: [
       {
         id: "christmas",
@@ -24,13 +24,13 @@ function config(partial: Partial<HolidayScheduleConfig> = {}): HolidayScheduleCo
         onTime: "08:00",
         offTime: "23:00",
         device: "eaves",
-        scene: "candy-cane-chase",
+        theme: "candy-cane-chase",
         enabled: true,
       },
     ],
     overrides: [
-      { id: "birthday", name: "Birthday", date: "05-08", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", scene: "birthday-confetti", enabled: true },
-      { id: "game-2026", name: "Game Day", date: "2026-09-05", recurring: false, onTime: "08:00", offTime: "22:00", device: "eaves", scene: "game-day", enabled: true },
+      { id: "birthday", name: "Birthday", date: "05-08", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", theme: "birthday-confetti", enabled: true },
+      { id: "game-2026", name: "Game Day", date: "2026-09-05", recurring: false, onTime: "08:00", offTime: "22:00", device: "eaves", theme: "game-day", enabled: true },
       {
         id: "thanksgiving",
         name: "Thanksgiving",
@@ -40,7 +40,7 @@ function config(partial: Partial<HolidayScheduleConfig> = {}): HolidayScheduleCo
         onTime: "08:00",
         offTime: "22:00",
         device: "eaves",
-        scene: "autumn-harvest",
+        theme: "autumn-harvest",
         enabled: true,
       },
     ],
@@ -53,13 +53,13 @@ const forEaves = (date: string, c = config()) => evaluateScheduleForDevice("eave
 test("default schedule wins when nothing else matches", () => {
   const result = forEaves("2026-03-01T12:00:00");
   assert.equal(result?.source, "default");
-  assert.equal(result?.scene, "default-scene");
+  assert.equal(result?.theme, "default-scene");
 });
 
 test("a holiday window beats the default schedule", () => {
   const result = forEaves("2026-12-25T12:00:00");
   assert.equal(result?.source, "window");
-  assert.equal(result?.scene, "candy-cane-chase");
+  assert.equal(result?.theme, "candy-cane-chase");
 });
 
 test("a holiday window wraps correctly across the year boundary", () => {
@@ -70,10 +70,10 @@ test("a holiday window wraps correctly across the year boundary", () => {
 
 test("an override beats a holiday window, even on a date inside the window", () => {
   const c = config();
-  c.overrides.push({ id: "in-window", name: "Special", date: "12-25", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", scene: "special-scene", enabled: true });
+  c.overrides.push({ id: "in-window", name: "Special", date: "12-25", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", theme: "special-scene", enabled: true });
   const result = forEaves("2026-12-25T12:00:00", c);
   assert.equal(result?.source, "override");
-  assert.equal(result?.scene, "special-scene");
+  assert.equal(result?.theme, "special-scene");
 });
 
 test("a recurring MM-DD override matches every year", () => {
@@ -103,8 +103,8 @@ test("a disabled override is skipped entirely", () => {
 test("first match wins within a tier (list order)", () => {
   const c = config({
     overrides: [
-      { id: "first", name: "First", date: "07-04", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", scene: "a", enabled: true },
-      { id: "second", name: "Second", date: "07-04", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", scene: "b", enabled: true },
+      { id: "first", name: "First", date: "07-04", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", theme: "a", enabled: true },
+      { id: "second", name: "Second", date: "07-04", recurring: true, onTime: "08:00", offTime: "22:00", device: "eaves", theme: "b", enabled: true },
     ],
   });
   const result = forEaves("2026-07-04T12:00:00", c);
@@ -116,8 +116,8 @@ test("first match wins within a tier (list order)", () => {
 function twoDeviceConfig(): HolidayScheduleConfig {
   return config({
     defaultSchedules: [
-      { onTime: "08:00", offTime: "22:00", device: "eaves", scene: "default-scene", enabled: true },
-      { onTime: "17:00", offTime: "21:00", device: "dragon-lamp", scene: "dragon-fire", enabled: true },
+      { onTime: "08:00", offTime: "22:00", device: "eaves", theme: "default-scene", enabled: true },
+      { onTime: "17:00", offTime: "21:00", device: "dragon-lamp", theme: "dragon-fire", enabled: true },
     ],
     windows: [],
     overrides: [],
@@ -128,17 +128,17 @@ test("evaluateSchedule returns a winning rule per device", () => {
   const rules = evaluateSchedule(new Date("2026-03-01T12:00:00"), twoDeviceConfig());
   assert.equal(rules.length, 2);
   const byDevice = new Map(rules.map((r) => [r.device, r]));
-  assert.equal(byDevice.get("eaves")?.scene, "default-scene");
-  assert.equal(byDevice.get("dragon-lamp")?.scene, "dragon-fire");
+  assert.equal(byDevice.get("eaves")?.theme, "default-scene");
+  assert.equal(byDevice.get("dragon-lamp")?.theme, "dragon-fire");
 });
 
 test("an override on one device does not preempt another device's schedule", () => {
   const c = twoDeviceConfig();
-  c.overrides.push({ id: "lamp-event", name: "Lamp Event", date: "07-04", recurring: true, onTime: "08:00", offTime: "22:00", device: "dragon-lamp", scene: "fireworks", enabled: true });
+  c.overrides.push({ id: "lamp-event", name: "Lamp Event", date: "07-04", recurring: true, onTime: "08:00", offTime: "22:00", device: "dragon-lamp", theme: "fireworks", enabled: true });
   const rules = evaluateSchedule(new Date("2026-07-04T12:00:00"), c);
   const byDevice = new Map(rules.map((r) => [r.device, r]));
   assert.equal(byDevice.get("dragon-lamp")?.source, "override");
-  assert.equal(byDevice.get("dragon-lamp")?.scene, "fireworks");
+  assert.equal(byDevice.get("dragon-lamp")?.theme, "fireworks");
   // The eaves keep their own default rule -- the lamp's override is invisible to them.
   assert.equal(byDevice.get("eaves")?.source, "default");
 });
@@ -153,7 +153,7 @@ test("a window scoped to one device is ignored when evaluating another", () => {
     onTime: "08:00",
     offTime: "23:00",
     device: "eaves",
-    scene: "candy-cane-chase",
+    theme: "candy-cane-chase",
     enabled: true,
   });
   assert.equal(evaluateScheduleForDevice("eaves", new Date("2026-12-25T12:00:00"), c)?.source, "window");
@@ -194,11 +194,11 @@ test("setLocation rejects an out-of-range latitude/longitude", () => {
 
 test("setDefaultSchedule rejects a malformed onTime/offTime", () => {
   assert.throws(
-    () => setDefaultSchedule({ onTime: "not-a-time", offTime: "22:00", device: "eaves", scene: "s", enabled: true }),
+    () => setDefaultSchedule({ onTime: "not-a-time", offTime: "22:00", device: "eaves", theme: "s", enabled: true }),
     /onTime/
   );
   assert.throws(
-    () => setDefaultSchedule({ onTime: "08:00", offTime: "22:00", device: "", scene: "s", enabled: true }),
+    () => setDefaultSchedule({ onTime: "08:00", offTime: "22:00", device: "", theme: "s", enabled: true }),
     /device/
   );
 });
@@ -214,7 +214,7 @@ test("upsertWindow rejects a malformed seasonStart/seasonEnd", () => {
         onTime: "08:00",
         offTime: "22:00",
         device: "eaves",
-        scene: "s",
+        theme: "s",
         enabled: true,
       }),
     /seasonStart/
@@ -233,7 +233,7 @@ test("upsertOverride rejects a malformed date-rule shape", () => {
         onTime: "08:00",
         offTime: "22:00",
         device: "eaves",
-        scene: "s",
+        theme: "s",
         enabled: true,
       }),
     /rule\.month/
@@ -251,7 +251,7 @@ test("upsertOverride rejects a one-time override whose date isn't YYYY-MM-DD", (
         onTime: "08:00",
         offTime: "22:00",
         device: "eaves",
-        scene: "s",
+        theme: "s",
         enabled: true,
       }),
     /date/
@@ -269,7 +269,7 @@ test("upsertOverride rejects a recurring override whose date isn't MM-DD", () =>
         onTime: "08:00",
         offTime: "22:00",
         device: "eaves",
-        scene: "s",
+        theme: "s",
         enabled: true,
       }),
     /date/
@@ -279,21 +279,21 @@ test("upsertOverride rejects a recurring override whose date isn't MM-DD", () =>
 test("a rule can carry an inline scene spec instead of a scene id", () => {
   const spec = { name: "Game Day", palette: [[0, 46, 93], [255, 255, 255]] as [number, number, number][], pattern: "chase" as const, bandWidth: 0.125, speed: 0.17 };
   const c = config();
-  c.overrides.push({ id: "game-inline", name: "Inline Game", date: "2026-10-03", recurring: false, onTime: "08:00", offTime: "22:00", device: "eaves", scene: spec, enabled: true });
+  c.overrides.push({ id: "game-inline", name: "Inline Game", date: "2026-10-03", recurring: false, onTime: "08:00", offTime: "22:00", device: "eaves", theme: spec, enabled: true });
   const result = forEaves("2026-10-03T12:00:00", c);
   assert.equal(result?.id, "game-inline");
-  assert.deepEqual(result?.scene, spec);
+  assert.deepEqual(result?.theme, spec);
 });
 
 test("upsertOverride rejects a malformed inline scene spec", () => {
   const base = { id: "bad-scene", name: "Bad Scene", date: "2026-10-03", recurring: false, onTime: "08:00", offTime: "22:00", device: "eaves", enabled: true };
-  assert.throws(() => upsertOverride({ ...base, scene: { palette: [[0, 0, 0]], pattern: "nope" } as never }), /pattern/);
-  assert.throws(() => upsertOverride({ ...base, scene: { palette: [], pattern: "chase" } as never }), /palette/);
+  assert.throws(() => upsertOverride({ ...base, theme: { palette: [[0, 0, 0]], pattern: "nope" } as never }), /pattern/);
+  assert.throws(() => upsertOverride({ ...base, theme: { palette: [], pattern: "chase" } as never }), /palette/);
 });
 
 test("upsertOverride rejects an empty scene id", () => {
   assert.throws(
-    () => upsertOverride({ id: "x", name: "X", date: "2026-10-03", recurring: false, onTime: "08:00", offTime: "22:00", device: "eaves", scene: " ", enabled: true }),
-    /"scene" is required/
+    () => upsertOverride({ id: "x", name: "X", date: "2026-10-03", recurring: false, onTime: "08:00", offTime: "22:00", device: "eaves", theme: " ", enabled: true }),
+    /"theme" is required/
   );
 });

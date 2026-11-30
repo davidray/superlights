@@ -126,10 +126,37 @@ fresh each evaluation from the configured `latitude`/`longitude`
 `set_default_schedule`, `add_holiday_window`/`remove_holiday_window`, and
 `add_override`/`remove_override`.
 
-## Scenes
+## Themes and scenes
 
-`list_scenes` shows the built-in library (spatially-aware, coded against the
-coordinate map). `play_scene_live` runs one by `id` on real hardware.
+A **scene** is one animation: `list_scenes` shows the built-in library
+(spatially-aware, coded against the coordinate map). A **theme** is what a
+schedule rule or `play_scene_live` actually plays: an ordered set of scenes
+that the live stream rotates through, crossfading from one to the next.
+`list_themes` shows the built-in ones; `christmas`, for example, moves between
+candy-cane stripes, multicolor twinkle, holly bands, snowfall and a warm-white
+shimmer every five minutes.
+
+A single scene is a theme of one, so a scene `id` (or an inline scene spec,
+below) works anywhere a theme is expected and plays exactly as it always has.
+
+Which scene is showing is worked out from the clock, not from when the stream
+started. A stream that restarts mid-evening (the add-on updating, a controller
+rebooting) picks up at the scene it would have been on anyway.
+
+To put together a theme without a code change, pass an inline **theme spec**
+in place of an id:
+
+```json
+{
+  "name": "Winter Evening",
+  "scenes": ["winter-snowfall", "warm-white-shimmer", "roofline-sparkle"],
+  "rotateMinutes": 10,
+  "crossfadeSeconds": 5
+}
+```
+
+`scenes` takes 1-12 entries, each a scene `id` or an inline scene spec.
+`rotateMinutes` defaults to 5 and `crossfadeSeconds` to 3 (0 cuts hard).
 
 ### Impromptu scenes
 
@@ -171,7 +198,7 @@ Swap in your own team's/school's colors and tune `bandWidth` (band count)
 and `speed` (chase rate) to taste, then pass this as `scene` to
 `play_scene_live` in place of a scene `id`.
 
-The same spec works as the `scene` of a schedule rule (`set_default_schedule`,
+The same spec works as the `theme` of a schedule rule (`set_default_schedule`,
 `add_holiday_window`, `add_override`), so a recurring or scheduled one-off —
 say, every game day — can use it without a `scenes.ts` entry either.
 

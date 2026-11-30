@@ -30,6 +30,13 @@ routes end-to-end, and real WLED hardware to see anything actually light up.
   in `scenes.ts` (compiled in) or `sceneSpec.ts` (parameterized, data-driven).
   Prefer expressing a one-off ask as a `sceneSpec` palette+pattern combo over
   writing a new `scenes.ts` entry — it needs no release.
+- **Themes.** A theme (`themes.ts`) is an ordered list of scenes plus a
+  rotation interval. Everything that plays goes through `resolveTheme`, which
+  treats a bare scene as a theme of one, and `themeScene`, which wraps a
+  multi-scene theme in a single `Scene` whose `render` picks the current scene
+  from the wall clock and blends during a crossfade. The streaming loop and
+  the scheduler therefore never deal with rotation themselves. Keep theme ids
+  distinct from scene ids: a string reference is tried as a theme first.
 
 ## The deploy loop
 

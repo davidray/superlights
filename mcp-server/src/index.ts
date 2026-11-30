@@ -8,6 +8,8 @@ import { tryLoadCoordinateMap, saveCoordinateMap, type CoordinateMap } from "./c
 import { findByName, type WledSegment } from "./wledClient.js";
 import { parseFxData } from "./fxdata.js";
 import { scenes } from "./scenes.js";
+import { themes, themeLabel } from "./themes.js";
+import { migrateConfig, type HolidayScheduleConfig } from "./holidaySchedule.js";
 import * as actions from "./actions.js";
 import { clientFor } from "./actions.js";
 import { playSceneLive, stopStream } from "./liveStreamController.js";
@@ -69,9 +71,9 @@ server.registerPrompt(
 
    Important gotcha to mention if LED counts ever come up: WLED itself has its own configured total LED count and segment boundaries (visible via get_device_state), separate from this coordinate map -- both need to match and stay in sync, or some LEDs will silently never receive frames.
 
-3. **Schedule**: call list_schedule. If location is unset, ask for my latitude/longitude (or a city to estimate from) and call set_schedule_location. If there's no default schedule for this device (each device has its own, and they run independently), ask what its lights should do on a normal day (e.g. "on at dusk, off at 10:15pm", which scene) and call set_default_schedule.
+3. **Schedule**: call list_schedule. If location is unset, ask for my latitude/longitude (or a city to estimate from) and call set_schedule_location. If there's no default schedule for this device (each device has its own, and they run independently), ask what its lights should do on a normal day (e.g. "on at dusk, off at 10:15pm", and which theme or scene -- see list_themes / list_scenes) and call set_default_schedule.
 
-4. Once the basics work, mention (don't necessarily set up yet) that holiday windows, one-off overrides (birthdays, events), and ad-hoc scene specs (an inline palette + pattern for play_scene_live, for one-off requests like "a romantic scene in these colors" with no code change needed) are also available whenever I want them.
+4. Once the basics work, mention (don't necessarily set up yet) that holiday windows, one-off overrides (birthdays, events), themes that rotate through several scenes during a window (list_themes, or an inline theme spec), and ad-hoc scene specs (an inline palette + pattern for play_scene_live, for one-off requests like "a romantic scene in these colors" with no code change needed) are also available whenever I want them.
 
 Start by checking current state (list_devices, get_calibration, list_schedule) before asking me anything.`,
         },
@@ -519,10 +521,35 @@ server.registerTool(
   {
     annotations: { readOnlyHint: true },
     description:
-      "List custom spatially-aware scenes (distinct from WLED's built-in effects — these are authored as code against the device's coordinate map, so they can react to each LED's real physical x/y position). Use play_scene_live to run one on real hardware.",
+      "List custom spatially-aware scenes (distinct from WLED's built-in effects — these are authored as code against the device's coordinate map, so they can react to each LED's real physical x/y position). Use play_scene_live to run one on real hardware. A scene is the building block of a theme (see list_themes); any scene id also works wherever a theme is expected.",
     outputSchema: { scenes: z.array(z.object({ id: z.string(), name: z.string(), description: z.string() })) },
   },
   withErrorHandling(async () => structured({ scenes: scenes.map(({ id, name, description }) => ({ id, name, description })) }))
+);
+
+server.registerTool(
+  "list_themes",
+  {
+    annotations: { readOnlyHint: true },
+    description:
+      "List built-in themes. A theme is what a schedule rule or play_scene_live plays: an ordered set of scenes the live stream rotates through every few minutes, crossfading between them. Any single scene (list_scenes) is also a valid theme of one.",
+    outputSchema: {
+      themes: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          description: z.string(),
+          rotateMinutes: z.number().describe("Minutes each scene plays before the next fades in"),
+          scenes: z.array(z.string()).describe("Scene ids (or labels of inline scenes), in rotation order"),
+        })
+      ),
+    },
+  },
+  withErrorHandling(async () =>
+    structured({
+      themes: themes.map(({ id, name, description, rotateMinutes, scenes: themeScenes }) => ({ id, name, description, rotateMinutes, scenes: themeScenes.map(themeLabel) })),
+    })
+  )
 );
 
 const rgbChannel = z.number().int().min(0).max(255);
@@ -550,23 +577,35 @@ const sceneSpec = z.object({
   brightnessMax: z.number().min(0).max(1).optional().describe("Brightness ceiling for pulse's/fireworks' fade range, aurora's shimmer range, rain's overall intensity, shimmer's glint peak, or clouds' brightest point"),
 });
 
-// Schedule rules take the same thing play_scene_live does: a registered scene id or an inline spec.
 const sceneRef = z.union([z.string().describe("Scene id from list_scenes"), sceneSpec]).describe("A registered scene id, or an inline scene spec (palette + pattern)");
+
+const themeSpec = z.object({
+  name: z.string().optional().describe("Human-readable label for status messages, e.g. 'Game Day'"),
+  scenes: z.array(sceneRef).min(1).max(12).describe("1-12 scenes to rotate through, in order"),
+  rotateMinutes: z.number().positive().optional().describe("Minutes each scene plays before the next one fades in, default 5"),
+  crossfadeSeconds: z.number().min(0).max(30).optional().describe("Seconds of crossfade between scenes, default 3; 0 cuts hard"),
+});
+
+// Schedule rules take the same thing play_scene_live does. A single scene is a theme of one.
+const themeRef = z
+  .union([z.string().describe("Theme id from list_themes, or scene id from list_scenes"), sceneSpec, themeSpec])
+  .describe("What to play: a theme id (list_themes), a scene id (list_scenes), an inline scene spec (palette + pattern), or an inline theme spec (scenes + rotateMinutes) that rotates through several scenes");
 
 server.registerTool(
   "play_scene_live",
   {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     description:
-      "Stream a scene to real WLED hardware in realtime over DDP, bypassing WLED's own effect engine so the scene can use physical LED position. Requires a coordinate map for the device (calibration/<device>.json). Pass either a scene id from list_scenes, or an inline spec (palette + pattern) to compose a one-off scene on the fly — e.g. for a spontaneous request like 'a romantic scene in these colors' — with no code change or release needed. Calls of 20s or less finish before returning; longer or open-ended runs start in the background — use stop_live to cancel those.",
+      "Stream a scene to real WLED hardware in realtime over DDP, bypassing WLED's own effect engine so the scene can use physical LED position. Requires a coordinate map for the device (calibration/<device>.json). Pass a theme id from list_themes to rotate through that theme's scenes (the scene shown depends on the clock, so short runs show only the current one), a scene id from list_scenes, an inline theme spec (scenes + rotateMinutes), or an inline scene spec (palette + pattern) to compose a one-off scene on the fly — e.g. for a spontaneous request like 'a romantic scene in these colors' — with no code change or release needed. Calls of 20s or less finish before returning; longer or open-ended runs start in the background — use stop_live to cancel those.",
     inputSchema: {
       device: z.string(),
-      scene: sceneRef,
+      scene: themeRef,
       durationSeconds: z.number().positive().optional().describe("Omit to run until stop_live is called"),
       fps: z.number().int().min(1).max(60).default(30),
     },
     outputSchema: {
-      scene: z.string().describe("Name of the scene that started playing"),
+      scene: z.string().describe("Name of the theme or scene that started playing"),
+      scenes: z.array(z.string()).describe("Names of the scenes being rotated through, in order (one entry for a plain scene)"),
       backgrounded: z.boolean().describe("true if still streaming after this call returned -- call stop_live to cancel; false if the call already finished (durationSeconds <= 20)"),
       durationSeconds: z.number().optional().describe("Echoed back from the request, if given"),
     },
@@ -587,7 +626,7 @@ server.registerTool(
       // Not configured, or unreachable -- proceed with the local-only check below.
     }
     const result = await playSceneLive(device, scene, { durationSeconds, fps });
-    return structured({ scene: result.scene.name, backgrounded: result.backgrounded, ...(durationSeconds !== undefined ? { durationSeconds } : {}) });
+    return structured({ scene: result.scene.name, scenes: result.sceneNames, backgrounded: result.backgrounded, ...(durationSeconds !== undefined ? { durationSeconds } : {}) });
   })
 );
 
@@ -793,7 +832,7 @@ const dateRule = z.union([
 // object shapes list_schedule actually returns (one holistic read of the config the
 // scheduler in scheduler.ts evaluates against).
 const scheduleLocation = z.object({ latitude: z.number(), longitude: z.number() });
-const defaultScheduleShape = z.object({ onTime: timeValue, offTime: timeValue, device: z.string(), scene: sceneRef, enabled: z.boolean() });
+const defaultScheduleShape = z.object({ onTime: timeValue, offTime: timeValue, device: z.string(), theme: themeRef, enabled: z.boolean() });
 const holidayWindowShape = z.object({
   id: z.string(),
   name: z.string(),
@@ -802,7 +841,7 @@ const holidayWindowShape = z.object({
   onTime: timeValue,
   offTime: timeValue,
   device: z.string(),
-  scene: sceneRef,
+  theme: themeRef,
   enabled: z.boolean(),
 });
 const overrideShape = z.object({
@@ -814,7 +853,7 @@ const overrideShape = z.object({
   onTime: timeValue,
   offTime: timeValue,
   device: z.string(),
-  scene: sceneRef,
+  theme: themeRef,
   enabled: z.boolean(),
 });
 
@@ -827,6 +866,12 @@ const scheduleConfigOutputSchema = {
   overrides: z.array(overrideShape),
 };
 
+// An add-on older than this server still returns rules with the pre-theme `scene` field;
+// migrateConfig renames it so the result always matches the schema above.
+function scheduleResult(config: unknown) {
+  return structured(migrateConfig(config as HolidayScheduleConfig) as unknown as Record<string, unknown>);
+}
+
 server.registerTool(
   "list_schedule",
   {
@@ -835,7 +880,7 @@ server.registerTool(
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async () => {
-    return structured((await triggerServer.getSchedule()) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.getSchedule());
   })
 );
 
@@ -848,7 +893,7 @@ server.registerTool(
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async ({ latitude, longitude }) => {
-    return structured((await triggerServer.setLocation({ latitude, longitude })) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.setLocation({ latitude, longitude }));
   })
 );
 
@@ -862,13 +907,13 @@ server.registerTool(
       onTime: timeValue,
       offTime: timeValue,
       device: z.string(),
-      scene: sceneRef.describe("Scene id (see list_scenes) or inline scene spec to stream live"),
+      theme: themeRef,
       enabled: z.boolean().default(true),
     },
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async (schedule) => {
-    return structured((await triggerServer.setDefaultSchedule(schedule)) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.setDefaultSchedule(schedule));
   })
 );
 
@@ -881,7 +926,7 @@ server.registerTool(
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async ({ device }) => {
-    return structured((await triggerServer.removeDefaultSchedule(device)) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.removeDefaultSchedule(device));
   })
 );
 
@@ -898,13 +943,13 @@ server.registerTool(
       onTime: timeValue,
       offTime: timeValue,
       device: z.string(),
-      scene: sceneRef,
+      theme: themeRef,
       enabled: z.boolean().default(true),
     },
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async (window) => {
-    return structured((await triggerServer.upsertWindow(window)) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.upsertWindow(window));
   })
 );
 
@@ -917,7 +962,7 @@ server.registerTool(
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async ({ id }) => {
-    return structured((await triggerServer.removeWindow(id)) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.removeWindow(id));
   })
 );
 
@@ -936,13 +981,13 @@ server.registerTool(
       onTime: timeValue,
       offTime: timeValue,
       device: z.string(),
-      scene: sceneRef,
+      theme: themeRef,
       enabled: z.boolean().default(true),
     },
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async (override) => {
-    return structured((await triggerServer.upsertOverride({ ...override, date: override.date ?? "" })) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.upsertOverride({ ...override, date: override.date ?? "" }));
   })
 );
 
@@ -955,7 +1000,7 @@ server.registerTool(
     outputSchema: scheduleConfigOutputSchema,
   },
   withErrorHandling(async ({ id }) => {
-    return structured((await triggerServer.removeOverride(id)) as Record<string, unknown>);
+    return scheduleResult(await triggerServer.removeOverride(id));
   })
 );
 
